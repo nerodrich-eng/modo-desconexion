@@ -608,9 +608,11 @@ function renderLiveRows(rows,fromCloud){
  lastRows.forEach(function(r){
   var id=r.id_anonimo||'MD-0000';
   var siesta=r.siesta_min?((+r.siesta_min>=60?(+r.siesta_min/60)+' h':r.siesta_min+' min')):'No';
-  var badge=r.cumplio?'<span class="pill ok">Cumplió</span>':'<span class="pill no">Se pasó</span>';
+  var badge=r.cumplio?'<span class="pill ok">Cumplió meta</span>':'<span class="pill no">Se pasó</span>';
+  var hrs7=Math.max(0,Math.round((420-(+r.hora_min||0))/30)/2);
+  var metaTxt=r.meta_texto?(' · Meta: '+esc(r.meta_texto)):'';
   var tm=r.ts?new Date(r.ts).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):'';
-  rh+='<div class="rcard"><div class="rcard-h"><span class="dot" style="background:'+anonColor(id)+'"></span><span>'+esc(id)+'</span><span class="pill">'+esc(r.cronotipo||'Sin test')+'</span>'+badge+'<small>'+esc(tm)+'</small></div><p>Durmió: <b style="color:var(--ink)">'+esc(r.hora_dormir)+'</b> · Siesta: '+esc(siesta)+' · Conc: <b style="color:var(--ink)">'+esc(r.concentracion)+'/5</b><br>Motivo: '+esc(r.motivo||'—')+'</p></div>';
+  rh+='<div class="rcard"><div class="rcard-h"><span class="dot" style="background:'+anonColor(id)+'"></span><span>'+esc(id)+'</span><span class="pill">'+esc(r.cronotipo||'Sin test')+'</span>'+badge+'<small>'+esc(tm)+'</small></div><p>Durmió: <b style="color:var(--ink)">'+esc(r.hora_dormir)+'</b> (~'+hrs7+' h a 7 a. m.)'+metaTxt+'<br>Siesta: '+esc(siesta)+' · Conc: <b style="color:var(--ink)">'+esc(r.concentracion)+'/5</b> · Motivo: '+esc(r.motivo||'—')+'</p></div>';
  });
  var statusNote=fromCloud?'Conectado en vivo a Google Sheets.':'Modo vista previa local (pega tu URL de Google Apps Script en ENDPOINT para ver a todo el salón).';
  $('liveBody').innerHTML='<p class="note" style="margin-bottom:10px">'+statusNote+'</p>'+
@@ -653,9 +655,16 @@ function loadLive(){
 }
 function openLive(){
  var l=$('live');l.className='ov';
- l.innerHTML='<button class="lnk x" id="lx">Cerrar</button><p class="prog">Solo expositor</p><h2 style="margin-top:8px">Respuestas en vivo</h2><p id="liveActions" class="hide" style="margin-bottom:12px"><button class="lnk" id="lref">Actualizar ahora</button><button class="lnk" id="lcsv">Descargar CSV</button><button class="lnk" id="llock">Bloquear</button></p><div id="liveBody"></div>';
+ l.innerHTML='<button class="lnk x" id="lx">Cerrar</button><p class="prog">Solo expositor</p><h2 style="margin-top:8px">Respuestas en vivo</h2><p id="liveActions" class="hide" style="margin-bottom:12px"><button class="lnk" id="lref">Actualizar</button><button class="lnk" id="lcsv">CSV</button><button class="lnk" id="lclear">Limpiar pruebas</button><button class="lnk" id="llock">Bloquear</button></p><div id="liveBody"></div>';
  $('lx').onclick=closeLive;$('lref').onclick=loadLive;
  $('llock').onclick=function(){setLiveKey('');askLiveKey()};
+ $('lclear').onclick=function(){
+  if(!confirm('¿Borrar todos los registros guardados de prueba?'))return;
+  try{localStorage.removeItem('md_local_regs')}catch(e){}
+  if(!ENDPOINT){loadLive();return}
+  fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({tipo:'admin_limpiar_registros',key:getLiveKey()})})
+   .then(function(){loadLive()}).catch(function(){loadLive()});
+ };
  $('lcsv').onclick=function(){
   var csv='id_anonimo,fecha,hora_dormir,siesta_min,concentracion,motivo,cronotipo,cumplio\n';
   lastRows.forEach(function(r){csv+=[r.id_anonimo,r.fecha,r.hora_dormir,r.siesta_min,r.concentracion,r.motivo,r.cronotipo,r.cumplio].map(function(v){return '"'+String(v||'').replace(/"/g,'""')+'"'}).join(',')+'\n'});
