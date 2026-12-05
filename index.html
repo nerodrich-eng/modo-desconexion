@@ -142,7 +142,7 @@ nav button.act{color:var(--ink);box-shadow:inset 0 2px 0 var(--coral)}
  <button class="go" id="send">Guardar registro</button><p class="msg" id="sendmsg"></p>
 </section>
 <section id="s2" class="hide">
- <div class="row"><div><h2>Tu equipo</h2><p class="note" style="margin-top:2px">Opcional · úsalo solo o con compañeros</p></div><button class="sw" id="teamSw" role="switch" aria-checked="false" aria-label="Activar equipo opcional"></button></div>
+ <div class="row"><div><h2>Tu círculo</h2><p class="note" style="margin-top:2px">Opcional · úsalo solo o sincronizado</p></div><button class="sw" id="teamSw" role="switch" aria-checked="false" aria-label="Activar círculo opcional"></button></div>
  <div id="teamWrap" style="margin-top:14px"></div>
 </section>
 <section id="s3" class="hide">
@@ -171,7 +171,7 @@ nav button.act{color:var(--ink);box-shadow:inset 0 2px 0 var(--coral)}
  <p class="lead" style="margin-top:14px">Tu primera clase</p>
  <select id="claseIn" aria-label="Hora de tu primera clase" style="margin-top:6px;font-size:17px;padding:12px"></select>
  <hr><h3>Tu animal tótem del sueño</h3><div id="aniBox" style="width:110px;margin-top:8px"></div><p class="note" id="aniTxt" style="margin-top:6px"></p>
- <hr><h3>Tu equipo (opcional)</h3><div id="teamIn"></div>
+ <hr><h3>Tu círculo / equipo (opcional)</h3><div id="teamIn"></div>
  <hr><h3>Color</h3><div class="sws" id="sws"></div>
  <hr><h3>Tu avance</h3>
  <p class="note" style="margin-top:6px">Descarga un resumen para tu seguimiento o informe final.</p>
@@ -190,16 +190,13 @@ var $=function(i){return document.getElementById(i)};
 /* ===== ENLACE EN VIVO (opcional): pega aquí tu URL de Google Apps Script (/exec) ===== */
 var ENDPOINT='https://script.google.com/macros/s/AKfycbxcv8wOe469hhcXqohlEkOJD0Yxn3r2r2564ysyEFLTzCaTw9ilwMbCg1MgtMVU7JdC/exec';
 /* ===== DATOS: 1 = cumplió, 0 = no cumplió, null = hoy pendiente ===== */
-var DEMO={meta:30,clase:420,hist:[1,1,0,1,1,1,1,0,1,1,1,1,1,null],lock:false,checks:41,teamOn:false,team:['','','','',''],teamOk:[false,false,false,false,false]};
-var DEMO_TEAM=['Andrea','Abigail','Danna','Franck','Ricardo'];
+var DEMO={meta:30,clase:420,hist:[1,1,0,1,1,1,1,0,1,1,1,1,1,null],lock:false,checks:41,circle:null};
 var TOT=90; /* constancia: 80 % de las 112 noches de 16 semanas */
 function freshDemo(){return JSON.parse(JSON.stringify(DEMO))}
 var S;try{S=JSON.parse(localStorage.getItem('md2'))}catch(e){}
 if(!S||!S.hist){S=freshDemo();S.seen=false}
 if(typeof S.clase!=='number')S.clase=420;
-if(typeof S.teamOn!=='boolean')S.teamOn=false;
-if(!Array.isArray(S.team)||S.team.length!==5)S.team=['','','','',''];
-if(!Array.isArray(S.teamOk)||S.teamOk.length!==5)S.teamOk=[false,false,false,false,false];
+if(!S.circle||!S.circle.code)S.circle=null;
 function save(){try{localStorage.setItem('md2',JSON.stringify(S))}catch(e){}}
 /* ===== CÓDIGO ANÓNIMO DIFERENCIADO (persistente por dispositivo, sin datos personales) ===== */
 function getAnonId(){
@@ -216,6 +213,16 @@ function anonColor(id){
  return 'hsl('+h+',78%,65%)';
 }
 var ANON_ID=getAnonId();
+function getMemberId(){
+ var id='';try{id=localStorage.getItem('md_member_id')||''}catch(e){}
+ if(!/^U-[A-Z0-9]{6}$/.test(id)){
+  var ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',r='';
+  for(var i=0;i<6;i++)r+=ch.charAt(Math.floor(Math.random()*ch.length));
+  id='U-'+r;try{localStorage.setItem('md_member_id',id)}catch(e){}
+ }
+ return id;
+}
+var MEMBER_ID=getMemberId();
 var MET=[3,7,14,30]; /* metas de racha */
 function esc(t){return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function pl(n,s,p){return n+' '+(n===1?s:p)}
@@ -329,6 +336,7 @@ $('send').onclick=function(){
   meta_texto:fmtFull(S.meta)
  };
  S.lastReg=rec;save();saveLocalReg(rec);render(cumplio);
+ if(S.circle)syncCircleState(S.circle.duerme);
  if(cumplio&&navigator.vibrate)navigator.vibrate([60,40,60]);
  var btn=$('send');btn.disabled=true;
  $('sendmsg').textContent=statusText+(ENDPOINT?' Enviando respuesta anónima...':'');
@@ -338,66 +346,151 @@ $('send').onclick=function(){
   $('sendmsg').textContent=(firstToday?'':'[Actualizado] ')+statusText+tail;
  });
 };
-/* ===== EQUIPO OPCIONAL: modo individual por defecto o con nombres propios ===== */
-var editingTeam=false,rach=[1,1,1,1,1];
-function activeTeam(){
- var res=[];
- for(var i=0;i<5;i++){var nm=(S.team[i]||'').trim();if(nm)res.push({i:i,name:nm,ok:!!S.teamOk[i]})}
- return res;
+/* ===== CÍRCULO OPCIONAL SINCRONIZADO (individual por defecto o por código compartido) ===== */
+var circleMode='',circleMembers=[],circleTimer=null,circleMsg='',curTab=0;
+function genCircleCode(){
+ var ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',r='';
+ for(var i=0;i<5;i++)r+=ch.charAt(Math.floor(Math.random()*ch.length));
+ return r;
+}
+function getLocalCircles(){try{return JSON.parse(localStorage.getItem('md_local_circles')||'{}')}catch(e){return {}}}
+function saveLocalCircles(obj){try{localStorage.setItem('md_local_circles',JSON.stringify(obj))}catch(e){}}
+function circlePostLocal(payload){
+ var db=getLocalCircles(),code=payload.codigo;
+ if(payload.tipo==='circulo_salir'){
+  if(db[code])db[code]=db[code].filter(function(m){return m.member_id!==payload.member_id});
+  saveLocalCircles(db);return {ok:true};
+ }
+ if(payload.tipo==='circulo_unir'&&(!db[code]||db[code].length===0)){
+  return {ok:false,error:'No existe un círculo con ese código.'};
+ }
+ if(!db[code])db[code]=[];
+ var idx=-1;
+ for(var i=0;i<db[code].length;i++){if(db[code][i].member_id===payload.member_id){idx=i;break}}
+ var item={member_id:payload.member_id,nombre:payload.nombre,duerme:!!payload.duerme,racha:Number(payload.racha||0)};
+ if(idx>=0)db[code][idx]=item;else db[code].push(item);
+ saveLocalCircles(db);
+ return {ok:true,codigo:code,members:db[code]};
+}
+function circleApiPost(payload,cb){
+ if(!ENDPOINT){cb(circlePostLocal(payload));return}
+ fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)})
+  .then(function(r){return r.json()})
+  .then(function(d){cb(d)})
+  .catch(function(){cb({ok:false,error:'Error de conexión.'})});
+}
+function loadCircle(){
+ if(!S.circle){circleMembers=[];return}
+ if(!ENDPOINT){
+  var db=getLocalCircles();
+  circleMembers=db[S.circle.code]||[{member_id:MEMBER_ID,nombre:S.circle.name,duerme:!!S.circle.duerme,racha:streak()}];
+  renderTeam(true);return;
+ }
+ fetch(ENDPOINT+'?action=circulo&codigo='+encodeURIComponent(S.circle.code))
+  .then(function(r){return r.json()})
+  .then(function(d){
+   if(d&&d.ok&&Array.isArray(d.members)){circleMembers=d.members;renderTeam(true)}
+  }).catch(function(){});
+}
+function syncCircleState(duerme){
+ if(!S.circle)return;
+ S.circle.duerme=!!duerme;save();
+ circleApiPost({tipo:'circulo_estado',codigo:S.circle.code,member_id:MEMBER_ID,nombre:S.circle.name,duerme:!!duerme,racha:streak()},function(d){
+  if(d&&d.ok&&Array.isArray(d.members)){circleMembers=d.members;renderTeam(true)}
+ });
 }
 function renderYoTeam(){
  var el=$('teamIn');if(!el)return;
- if(!S.teamOn){
-  el.innerHTML='<p class="note" style="margin-top:6px">Modo individual activo. <button class="lnk" id="yoTeamOn" style="margin-left:4px">Activar equipo</button></p>';
-  $('yoTeamOn').onclick=function(){S.teamOn=true;editingTeam=true;save();renderTeam()};
+ if(!S.circle){
+  el.innerHTML='<p class="note" style="margin-top:6px">Modo individual activo. <button class="lnk" id="yoGoTeam" style="margin-left:4px">Crear o unirme en Equipo</button></p>';
+  $('yoGoTeam').onclick=function(){tabs[2].click()};
   return;
  }
- var t='';
- for(var i=0;i<5;i++)t+='<input type="text" maxlength="14" data-i="'+i+'" value="'+esc(S.team[i]||'')+'" placeholder="Compañero '+(i+1)+' (opcional)" aria-label="Compañero '+(i+1)+'">';
- el.innerHTML=t+'<p style="margin-top:8px"><button class="lnk" id="yoTeamOff">Volver a modo individual</button></p>';
- var ins=el.querySelectorAll('input');
- for(var j=0;j<ins.length;j++)ins[j].oninput=function(){S.team[+this.getAttribute('data-i')]=this.value;save();renderTeam(true)};
- $('yoTeamOff').onclick=function(){S.teamOn=false;editingTeam=false;save();renderTeam()};
+ el.innerHTML='<p class="note" style="margin-top:6px">En círculo <b style="color:var(--ink)">'+esc(S.circle.code)+'</b> como <b style="color:var(--ink)">'+esc(S.circle.name)+'</b>.</p><p style="margin-top:8px"><button class="lnk" id="yoVerCirc">Abrir círculo</button><button class="lnk" id="yoSalirCirc">Salir del círculo</button></p>';
+ $('yoVerCirc').onclick=function(){tabs[2].click()};
+ $('yoSalirCirc').onclick=leaveCircle;
+}
+function leaveCircle(){
+ if(!S.circle)return;
+ var code=S.circle.code;
+ S.circle=null;circleMode='';circleMembers=[];circleMsg='';save();renderTeam();
+ circleApiPost({tipo:'circulo_salir',codigo:code,member_id:MEMBER_ID},function(){});
 }
 function renderTeam(skipYo){
  var sw=$('teamSw');
- if(sw){sw.className='sw'+(S.teamOn?' on':'');sw.setAttribute('aria-checked',S.teamOn?'true':'false')}
+ var isOn=!!(S.circle||circleMode);
+ if(sw){sw.className='sw'+(isOn?' on':'');sw.setAttribute('aria-checked',isOn?'true':'false')}
  if(!skipYo)renderYoTeam();
  var w=$('teamWrap');if(!w)return;
- if(!S.teamOn){
-  w.innerHTML='<div class="card"><h3>Modo individual activo</h3><p class="note" style="margin-top:6px">Tu hora meta y tu racha son solo tuyas. Si quieres acompañarte con amigos o compañeros, activa el equipo opcional y escribe sus nombres.</p><button class="go" id="enableTeamBtn">Armar mi equipo (opcional)</button></div>';
-  $('enableTeamBtn').onclick=function(){S.teamOn=true;editingTeam=true;save();renderTeam()};
+ if(!S.circle){
+  if(circleMode==='create'||circleMode==='join'){
+   var isJoin=(circleMode==='join');
+   w.innerHTML='<div class="card"><h3>'+(isJoin?'Unirme a un círculo':'Crear un círculo nuevo')+'</h3>'+
+    '<p class="note" style="margin-top:6px">'+(isJoin?'Pide el código de 5 letras a tu grupo y escribe tu nombre.':'Te damos un código para compartir solo con tu grupo.')+'</p>'+
+    (isJoin?'<input type="text" id="cCodeIn" maxlength="10" placeholder="Código (ej. 7K4M2)" style="text-transform:uppercase">':'')+
+    '<input type="text" id="cNameIn" maxlength="16" value="'+esc(S.name||'')+'" placeholder="Tu nombre o apodo">'+
+    '<button class="go" id="cSubmit" style="margin-top:14px">'+(isJoin?'Unirme ahora':'Crear círculo')+'</button>'+
+    '<p class="msg" id="cErr">'+esc(circleMsg)+'</p>'+
+    '<p style="margin-top:8px"><button class="lnk" id="cBack">Volver a modo individual</button></p></div>';
+   if(isJoin&&window.pendingCircleCode){$('cCodeIn').value=window.pendingCircleCode}
+   $('cBack').onclick=function(){circleMode='';circleMsg='';renderTeam()};
+   $('cSubmit').onclick=function(){
+    var nm=$('cNameIn').value.trim();
+    if(!nm){$('cErr').textContent='Escribe tu nombre o apodo.';return}
+    var code=isJoin?$('cCodeIn').value.trim().toUpperCase():genCircleCode();
+    if(isJoin&&code.length<3){$('cErr').textContent='Ingresa el código del círculo.';return}
+    var btn=$('cSubmit');btn.disabled=true;$('cErr').textContent=isJoin?'Buscando círculo...':'Creando círculo...';
+    circleApiPost({tipo:isJoin?'circulo_unir':'circulo_crear',codigo:code,member_id:MEMBER_ID,nombre:nm,duerme:false,racha:streak()},function(d){
+     btn.disabled=false;
+     if(!d||!d.ok){$('cErr').textContent=(d&&d.error)||'No se pudo conectar.';return}
+     S.circle={code:code,name:nm,duerme:false};
+     if(!S.name){S.name=nm;$('nameIn').value=nm;detail()}
+     circleMode='';circleMsg='';window.pendingCircleCode='';
+     circleMembers=d.members||[{member_id:MEMBER_ID,nombre:nm,duerme:false,racha:streak()}];
+     save();renderTeam();
+    });
+   };
+   return;
+  }
+  w.innerHTML='<div class="card"><h3>Modo individual activo</h3><p class="note" style="margin-top:6px">Nadie ve tu progreso ni otros grupos. Si quieres acompañarte con amigos en tiempo real, crea un círculo o únete con un código.</p><button class="go" id="btnCreateC">Crear un círculo</button><button class="go" id="btnJoinC" style="margin-top:10px;background:var(--bar);color:var(--ink);border:1.5px solid var(--line)">Unirme con código</button></div>';
+  $('btnCreateC').onclick=function(){circleMode='create';circleMsg='';renderTeam()};
+  $('btnJoinC').onclick=function(){circleMode='join';circleMsg='';renderTeam()};
   return;
  }
- var act=activeTeam();
- if(editingTeam||act.length===0){
-  var insHtml='<p class="note">Escribe los nombres de quienes te acompañan (1 a 5 personas):</p>';
-  for(var i=0;i<5;i++)insHtml+='<input type="text" maxlength="14" class="tname" data-i="'+i+'" value="'+esc(S.team[i]||'')+'" placeholder="Nombre '+(i+1)+' (opcional)" aria-label="Nombre '+(i+1)+'">';
-  insHtml+='<button class="go" id="saveTeamBtn">Guardar equipo</button><p style="margin-top:12px"><button class="lnk" id="loadDemoTeam">Cargar equipo de ejemplo</button><button class="lnk" id="cancelTeamEdit">Usar modo individual</button></p>';
-  w.innerHTML=insHtml;
-  var tIns=w.querySelectorAll('.tname');
-  for(var k=0;k<tIns.length;k++)tIns[k].oninput=function(){S.team[+this.getAttribute('data-i')]=this.value;save();renderYoTeam()};
-  $('saveTeamBtn').onclick=function(){if(activeTeam().length===0)return;editingTeam=false;save();renderTeam()};
-  $('loadDemoTeam').onclick=function(){S.team=DEMO_TEAM.slice();S.teamOk=[true,true,false,false,false];editingTeam=false;save();renderTeam()};
-  $('cancelTeamEdit').onclick=function(){S.teamOn=false;editingTeam=false;save();renderTeam()};
-  return;
- }
- var sleeping=act.filter(function(m){return m.ok}).length;
- var h='<p class="note">'+sleeping+' de '+act.length+' ya se acostaron. Toca un nombre para marcar si ya duerme.</p><div style="margin-top:8px">';
- act.forEach(function(m){
-  h+='<button class="mem'+(m.ok?' ok':'')+'" data-i="'+m.i+'">'+esc(m.name)+'<i>'+(m.ok?'ya duerme':'despierto')+'</i><span class="fl">'+flame(16)+rach[m.i]+'</span></button>';
+ var list=circleMembers.length?circleMembers:[{member_id:MEMBER_ID,nombre:S.circle.name,duerme:!!S.circle.duerme,racha:streak()}];
+ var sleeping=list.filter(function(m){return m.duerme}).length;
+ var me=list.filter(function(m){return m.member_id===MEMBER_ID})[0]||{duerme:!!S.circle.duerme};
+ var h='<div class="card" style="margin-top:0;margin-bottom:12px"><div class="row"><div><p class="lead" style="font-size:12px">Círculo sincronizado</p><h3 style="font-size:20px;letter-spacing:.04em">'+esc(S.circle.code)+'</h3></div><button class="lnk" id="copyCode" style="margin:0">Copiar invitación</button></div><p class="note" id="copyMsg" style="margin-top:6px;font-size:12px">'+(ENDPOINT?'Sincronizado en vivo entre dispositivos.':'Vista local: pega ENDPOINT para sincronizar entre varios celulares.')+'</p></div>';
+ h+='<p class="note">'+sleeping+' de '+list.length+' ya se acostaron.</p><div style="margin-top:8px">';
+ list.forEach(function(m){
+  var isMe=(m.member_id===MEMBER_ID);
+  h+='<div class="mem'+(m.duerme?' ok':'')+'" style="cursor:default">'+esc(m.nombre)+(isMe?' <i>(tú)</i>':'')+'<i>'+(m.duerme?'ya duerme':'despierto')+'</i><span class="fl">'+flame(16)+(m.racha||0)+'</span></div>';
  });
- h+='</div><button class="go" id="nudge">Avisar al grupo de WhatsApp</button><p class="msg" id="nmsg"></p><p style="margin-top:10px"><button class="lnk" id="editTeamBtn">Editar nombres</button></p>';
+ h+='</div><button class="go" id="toggleMySleep">'+(me.duerme?'Volver a despierto':'Marcar que ya duermo')+'</button>';
+ h+='<button class="go" id="nudge" style="margin-top:10px;background:var(--bar);color:var(--ink);border:1.5px solid var(--line)">Avisar al grupo de WhatsApp</button><p class="msg" id="nmsg"></p>';
+ h+='<p style="margin-top:10px"><button class="lnk" id="refreshCircle">Actualizar</button><button class="lnk" id="leaveCircleBtn">Salir del círculo</button></p>';
  w.innerHTML=h;
- var mems=w.querySelectorAll('.mem');
- for(var m=0;m<mems.length;m++)mems[m].onclick=function(){var idx=+this.getAttribute('data-i');S.teamOk[idx]=!S.teamOk[idx];save();renderTeam(true)};
- $('nudge').onclick=function(){$('nmsg').textContent='Aviso simulado enviado al grupo (demo).'};
- $('editTeamBtn').onclick=function(){editingTeam=true;renderTeam(true)};
+ $('copyCode').onclick=function(){
+  var baseUrl=location.origin+location.pathname;
+  var txt='Únete a mi círculo en Modo Desconexión ('+baseUrl+'?circulo='+S.circle.code+') con el código: '+S.circle.code;
+  if(navigator.share){navigator.share({text:txt}).catch(function(){});return}
+  if(navigator.clipboard){navigator.clipboard.writeText(txt);$('copyMsg').textContent='Invitación copiada. Pégala en WhatsApp.'}
+ };
+ $('toggleMySleep').onclick=function(){syncCircleState(!me.duerme)};
+ $('nudge').onclick=function(){
+  var msg=me.duerme?('Ya me desconecté en Modo Desconexión (círculo '+S.circle.code+'). ¿Quién más va a dormir?'):('Hora de desconectarse en Modo Desconexión (círculo '+S.circle.code+').');
+  window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank','noopener');
+ };
+ $('refreshCircle').onclick=loadCircle;
+ $('leaveCircleBtn').onclick=leaveCircle;
 }
-$('teamSw').onclick=function(){S.teamOn=!S.teamOn;if(S.teamOn&&activeTeam().length===0)editingTeam=true;else editingTeam=false;save();renderTeam()};
+$('teamSw').onclick=function(){
+ if(S.circle){leaveCircle();return}
+ circleMode=circleMode?'':'create';circleMsg='';renderTeam();
+};
 $('sim').onclick=function(){if(S.hist[13]===null)S.hist[13]=0;S.hist.shift();S.hist.push(null);S.lastReg=null;$('sendmsg').textContent='';save();render()};
 $('reset').onclick=function(){
- S=freshDemo();S.seen=true;editingTeam=false;
+ S=freshDemo();S.seen=true;circleMode='';circleMembers=[];circleMsg='';
  $('sendmsg').textContent='';
  $('nameIn').value='';$('claseIn').value=S.clase;
  var sb=$('sws').children;for(var j=0;j<sb.length;j++)sb[j].className=sb[j].getAttribute('data-c')==='#ff6a4d'?'sel':'';
@@ -406,7 +499,13 @@ $('reset').onclick=function(){
 };
 function resetSeg(id,idx){var b=$(id).children;for(var i=0;i<b.length;i++)b[i].className=i===idx?'sel':''}
 var tabs=document.querySelectorAll('nav button');
-tabs.forEach(function(b){b.onclick=function(){var t=+b.getAttribute('data-t');for(var i=0;i<5;i++){$('s'+i).className=i===t?'':'hide';tabs[i].className=i===t?'act':''}document.querySelector('main').scrollTop=0}});
+tabs.forEach(function(b){b.onclick=function(){
+ var t=+b.getAttribute('data-t');curTab=t;
+ for(var i=0;i<5;i++){$('s'+i).className=i===t?'':'hide';tabs[i].className=i===t?'act':''}
+ document.querySelector('main').scrollTop=0;
+ clearInterval(circleTimer);circleTimer=null;
+ if(t===2&&S.circle){loadCircle();if(ENDPOINT)circleTimer=setInterval(loadCircle,8000)}
+}});
 /* ===== LUNA QUE EVOLUCIONA: más racha = más luz y más estrellas ===== */
 function sky(s){var p=Math.min(s/14,1),r=34,cx=150,cy=72,d=(1-p)*2*r,n=Math.min(s,12),
  st=[[30,20],[70,50],[255,25],[225,60],[40,95],[265,100],[110,15],[195,18],[85,110],[215,115],[15,60],[285,55]];
@@ -472,6 +571,7 @@ function closeFocus(){clearInterval(FO.tick);clearTimeout(FO.ht);FO.on=false;
  if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();
  $('focus').className='ov hide';fnote()}
 function openFocus(){if(FO.on)return;FO.on=true;FO.t0=Date.now();FO.leaves=0;
+ if(S.circle)syncCircleState(true);
  var f=$('focus');f.className='ov';f.style.background='#000';
  f.innerHTML='<p class="prog" style="text-align:center">Modo Desconexión activo</p><div class="time" id="fClock" style="text-align:center;margin-top:60px;font-size:72px"></div><p class="note" id="fInfo" style="text-align:center;margin-top:16px;font-size:17px"></p><p class="note" style="text-align:center;margin-top:30px">Deja el celular boca abajo. Si sales de la app, cuenta como una distracción.</p><div class="nt"><button class="go" id="fExit" style="background:var(--line);color:var(--ink);position:relative;overflow:hidden;touch-action:none"><span id="fFill" style="position:absolute;left:0;top:0;bottom:0;width:0;background:var(--coral);opacity:.5"></span><span style="position:relative">Mantén presionado 3 s para salir</span></button></div>';
  var el=document.documentElement;if(el.requestFullscreen)el.requestFullscreen().catch(function(){});
@@ -608,6 +708,12 @@ function detail(){var h=new Date().getHours();
  };
 })();
 render();setInterval(count,30000);
+var cm=location.search.match(/[?&]circulo=([A-Za-z0-9]+)/);
+if(location.search.indexOf('vivo=1')>=0)openLive();
+else if(cm){window.pendingCircleCode=cm[1].toUpperCase();circleMode='join';S.seen=true;save();renderTeam();tabs[2].click()}
+else if(!S.seen)openTest();
+</script></body></html>
+
 if(location.search.indexOf('vivo=1')>=0)openLive();
 else if(!S.seen)openTest();
 </script></body></html>
